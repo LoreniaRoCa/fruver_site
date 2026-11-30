@@ -14,6 +14,7 @@ El portal también lo usa desde `python manage.py subirsqlserver --tabla N`.
 import os
 import socket
 import sys
+import unicodedata
 from datetime import date
 from pathlib import Path
 
@@ -105,9 +106,8 @@ def conectar_sqlserver():
 #   NOM_SQL_SERVER, NOM_SQL_USER, NOM_SQL_PASSWORD   (si faltan, se usan SQL_SERVER / SQL_USER / SQL_PASSWORD)
 #   NOM_EMPRESAS = FRUSA:base_de_frusa;FRUPA:base_de_frupa      (empresa del portal : base de nómina)
 #
-# Solo se escriben los campos que vienen de nómina. Lo que se captura en el portal (jefe inmediato, encargado,
-# ¿se evalúa?, debe cambiar password, usuario y competencias) nunca se toca. No se borra nada: las bajas
-# llegan de nómina con su estado.
+# Solo altas: se sube lo que no existe en el portal (empresa + número). Lo que ya existe lo maneja RH en el portal
+# y no se modifica ni se borra; las bajas y reingresos de nómina se avisan en el resumen para que RH los aplique.
 
 CONSULTA_DEPARTAMENTOS = "SELECT iddepartamento, descripcion FROM dbo.nom10003"
 CONSULTA_PUESTOS = "SELECT idpuesto, descripcion FROM dbo.nom10006"
@@ -142,6 +142,15 @@ def _valor_odbc(valor):
     return '{' + str(valor or '').replace('}', '}}') + '}'
 
 
+PRIMER_NUMERO_PORTAL = 900001   # números de lo que se agrega en el portal (el mismo que en rh/admin.py)
+
+
+def _palabras(nombre):
+    """Palabras del nombre sin acentos ni orden, para reconocer a la misma persona."""
+    texto = unicodedata.normalize('NFD', _texto(nombre).upper())
+    return frozenset(''.join(c for c in texto if not unicodedata.combining(c)).split())
+
+
 def _texto(valor):
     return str(valor).strip() if valor is not None else ''
 
@@ -157,29 +166,29 @@ def _fecha(valor):
     return valor.date() if hasattr(valor, 'date') else valor
 
 
-def _upsert_catalogo(cur, tabla, campo_id, empresa, filas):
-    """Inserta o actualiza la descripción; devuelve ({número: id del portal}, insertados, actualizados)."""
-    insertados = actualizados = 0
+def _insertar_catalogo(cur, tabla, campo_id, empresa, filas):
+    """Da de alta los que no existen (los demás no se tocan); devuelve ({número: id del portal}, insertados)."""
+    insertados = 0
     for numero, descripcion in filas:
         cur.execute(
             f'INSERT INTO public.{tabla} (empresa, {campo_id}, descripcion) VALUES (%s, %s, %s) '
-            f'ON CONFLICT (empresa, {campo_id}) DO UPDATE SET descripcion = EXCLUDED.descripcion '
-            f'WHERE public.{tabla}.descripcion IS DISTINCT FROM EXCLUDED.descripcion '
-            f'RETURNING (xmax = 0)',
+            f'ON CONFLICT (empresa, {campo_id}) DO NOTHING',
             [empresa, int(numero), _texto(descripcion) or f'SIN DESCRIPCIÓN {numero}'],
         )
-        r = cur.fetchone()
-        if r is not None:
-            if r[0]:
-                insertados += 1
-            else:
-                actualizados += 1
+        insertados += cur.rowcount
     cur.execute(f'SELECT {campo_id}, id FROM public.{tabla} WHERE empresa = %s', [empresa])
-    return dict(cur.fetchall()), insertados, actualizados
+    return dict(cur.fetchall()), insertados
+
+
+def _aviso(titulo, personas, maximo=15):
+    if not personas:
+        return ''
+    resto = f" y {len(personas) - maximo} más" if len(personas) > maximo else ''
+    return f"\n  {titulo} ({len(personas)}): " + ", ".join(personas[:maximo]) + resto
 
 
 def sincronizar_catalogos_rh(pg, salida=print):
-    """Departamentos, puestos y empleados de cada empresa de NOM_EMPRESAS. Devuelve (registros, resumen)."""
+    """Altas de departamentos, puestos y empleados de cada empresa de NOM_EMPRESAS. Devuelve (altas, resumen)."""
     empresas = empresas_nomina()
     if not empresas:
         raise ValueError("Falta NOM_EMPRESAS en el .env (ej. NOM_EMPRESAS=FRUSA:base_frusa;FRUPA:base_frupa).")
@@ -196,49 +205,54 @@ def sincronizar_catalogos_rh(pg, salida=print):
             sql.close()
 
         with pg.cursor() as cur:
-            deptos, dep_ins, dep_act = _upsert_catalogo(cur, 'rh_departamento', 'id_departamento', empresa, departamentos)
-            ptos, pto_ins, pto_act = _upsert_catalogo(cur, 'rh_puesto', 'id_puesto', empresa, puestos)
+            deptos, dep_ins = _insertar_catalogo(cur, 'rh_departamento', 'id_departamento', empresa, departamentos)
+            ptos, pto_ins = _insertar_catalogo(cur, 'rh_puesto', 'id_puesto', empresa, puestos)
+            cur.execute('SELECT id_empleado, nombre_largo, estado_empleado FROM public.rh_empleado WHERE empresa = %s', [empresa])
+            portal = {numero: (nombre, estado) for numero, nombre, estado in cur.fetchall()}
+            del_portal = {_palabras(v[0]): numero for numero, v in portal.items() if numero >= PRIMER_NUMERO_PORTAL}
 
-            emp_ins = emp_act = 0
-            sin_puesto = []
+            emp_ins = 0
+            sin_puesto, otra_persona, repetidos, bajas, reingresos = [], [], [], [], []
             for idemp, iddep, idpto, nombre, estado, fechaalta, correo in empleados:
+                persona = f"{idemp} {_texto(nombre)}"
+                if int(idemp) in portal:
+                    # Ya existe: manda el portal. Solo se avisa de lo que RH debe revisar.
+                    nombre_portal, estado_portal = portal[int(idemp)]
+                    if len(_palabras(nombre) & _palabras(nombre_portal)) < 2:   # con menos de dos palabras iguales no parece la misma persona
+                        otra_persona.append(f"{persona} (en el portal: {_texto(nombre_portal)})")
+                    elif _estado(estado) == 'B' and estado_portal != 'B':
+                        bajas.append(persona)
+                    elif _estado(estado) == 'A' and estado_portal == 'B':
+                        reingresos.append(persona)
+                    continue
+                if _palabras(nombre) in del_portal:
+                    # RH ya lo agregó en el portal antes de que estuviera en nómina
+                    repetidos.append(f"{persona} (en el portal: {del_portal[_palabras(nombre)]})")
+                    continue
                 puesto = ptos.get(int(idpto)) if idpto is not None else None
                 if puesto is None:
-                    # El puesto es obligatorio en el portal
-                    sin_puesto.append(f"{idemp} {_texto(nombre)}")
+                    sin_puesto.append(persona)   # el puesto es obligatorio en el portal
                     continue
-                valores = [empresa, int(idemp), _texto(nombre), deptos.get(int(iddep)) if iddep is not None else None,
-                           puesto, _estado(estado), _fecha(fechaalta), _texto(correo) or None]
                 cur.execute(
                     'INSERT INTO public.rh_empleado (empresa, id_empleado, nombre_largo, id_departamento, id_puesto, '
                     '    estado_empleado, fechaalta, "CorreoElectronico", es_jefe_departamento, se_evalua, debe_cambiar_password) '
                     'VALUES (%s, %s, %s, %s, %s, %s, %s, %s, false, false, true) '
-                    'ON CONFLICT (empresa, id_empleado) DO UPDATE SET '
-                    '    nombre_largo = EXCLUDED.nombre_largo, id_departamento = EXCLUDED.id_departamento, '
-                    '    id_puesto = EXCLUDED.id_puesto, estado_empleado = EXCLUDED.estado_empleado, '
-                    '    fechaalta = EXCLUDED.fechaalta, "CorreoElectronico" = EXCLUDED."CorreoElectronico" '
-                    'WHERE (public.rh_empleado.nombre_largo, public.rh_empleado.id_departamento, public.rh_empleado.id_puesto, '
-                    '       public.rh_empleado.estado_empleado, public.rh_empleado.fechaalta, public.rh_empleado."CorreoElectronico") '
-                    '  IS DISTINCT FROM (EXCLUDED.nombre_largo, EXCLUDED.id_departamento, EXCLUDED.id_puesto, '
-                    '       EXCLUDED.estado_empleado, EXCLUDED.fechaalta, EXCLUDED."CorreoElectronico") '
-                    'RETURNING (xmax = 0)',
-                    valores,
+                    'ON CONFLICT (empresa, id_empleado) DO NOTHING',
+                    [empresa, int(idemp), _texto(nombre), deptos.get(int(iddep)) if iddep is not None else None,
+                     puesto, _estado(estado), _fecha(fechaalta), _texto(correo) or None],
                 )
-                r = cur.fetchone()
-                if r is not None:
-                    if r[0]:
-                        emp_ins += 1
-                    else:
-                        emp_act += 1
+                emp_ins += cur.rowcount
 
-        linea = (f"{empresa}: departamentos {len(departamentos)} ({dep_ins} nuevos, {dep_act} cambiados), "
-                 f"puestos {len(puestos)} ({pto_ins} nuevos, {pto_act} cambiados), "
-                 f"empleados {len(empleados)} ({emp_ins} nuevos, {emp_act} cambiados)")
-        if sin_puesto:
-            linea += f". Sin puesto válido, no se subieron ({len(sin_puesto)}): " + ", ".join(sin_puesto[:20])
+        linea = (f"{empresa}: altas: {dep_ins} departamentos, {pto_ins} puestos, {emp_ins} empleados "
+                 f"(nómina: {len(departamentos)}, {len(puestos)} y {len(empleados)})"
+                 + _aviso("Número usado por otra persona en el portal, no se subieron", otra_persona)
+                 + _aviso("Ya agregados en el portal con otro número, no se subieron", repetidos)
+                 + _aviso("Sin puesto válido, no se subieron", sin_puesto)
+                 + _aviso("De baja en nómina y en Alta en el portal", bajas)
+                 + _aviso("Activos en nómina y en Baja en el portal", reingresos))
         salida(f"[Catálogos de RH] {linea}")
         resumen.append(linea)
-        total += len(departamentos) + len(puestos) + len(empleados) - len(sin_puesto)
+        total += dep_ins + pto_ins + emp_ins
     return total, "\n".join(resumen)
 
 

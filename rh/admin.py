@@ -909,27 +909,35 @@ class EmpleadoAdminForm(forms.ModelForm):
 #   REGISTRO DE CATÁLOGOS EN EL ADMINISTRADOR
 # =========================================================================
 
-class CamposDeNominaMixin:
-    """Empleado, Puesto y Departamento se alimentan del sistema de nómina (sincronizar_sqlserver.py, proceso 6).
-    En las empresas que se sincronizan (NOM_EMPRESAS del .env) esos campos se muestran solo de lectura al editar,
-    para que nadie los cambie a mano y la siguiente sincronización los sobrescriba."""
-    campos_nomina = ()
+PRIMER_NUMERO_PORTAL = 900001   # el mismo que en sincronizar_sqlserver.py
+
+
+class NumeroDeNominaMixin:
+    """RH maneja los catálogos en el portal; de nómina solo llegan las altas (sincronizar_sqlserver.py, proceso 6).
+    El número es la llave con la que se sabe si un registro de nómina ya existe, por eso no cambia al editar."""
+    campo_numero = ''   # al agregar toma un número que nómina no usa (de PRIMER_NUMERO_PORTAL en adelante)
 
     def get_readonly_fields(self, request, obj=None):
         campos = tuple(super().get_readonly_fields(request, obj))
-        if obj is not None and obj.empresa_id:
-            try:
-                from sincronizar_sqlserver import empresas_nomina
-                sincronizadas = empresas_nomina()
-            except Exception:
-                sincronizadas = {}   # si el sincronizador no carga en este servidor, la pantalla se abre igual
-            if obj.empresa_id in sincronizadas:
-                campos += tuple(c for c in self.campos_nomina if c not in campos)
+        return campos if obj is None or self.campo_numero in campos else campos + (self.campo_numero,)
+
+    def get_fields(self, request, obj=None):
+        campos = super().get_fields(request, obj)
+        if obj is None:
+            return [c for c in campos if c != self.campo_numero]
         return campos
 
+    def save_model(self, request, obj, form, change):
+        if not change and getattr(obj, self.campo_numero) is None:
+            empresa = obj.empresa_id or request.session.get('empresa_activa') or request.session.get('empresa_id')
+            ultimo = (self.model.objects.filter(empresa_id=empresa, **{f'{self.campo_numero}__gte': PRIMER_NUMERO_PORTAL})
+                      .aggregate(n=models.Max(self.campo_numero))['n'])
+            setattr(obj, self.campo_numero, (ultimo or PRIMER_NUMERO_PORTAL - 1) + 1)
+        super().save_model(request, obj, form, change)
 
-class PuestoAdmin(CamposDeNominaMixin, EmpresaFilterAdmin):
-    campos_nomina = ('id_puesto', 'descripcion')
+
+class PuestoAdmin(NumeroDeNominaMixin, EmpresaFilterAdmin):
+    campo_numero = 'id_puesto'
     model_class = Puesto
     pk_field_name = 'id_puesto'
     excel_columns = ['id_puesto', 'descripcion']
@@ -940,8 +948,8 @@ class PuestoAdmin(CamposDeNominaMixin, EmpresaFilterAdmin):
 #admin.site.register(Puesto, PuestoAdmin)
 admin_site.register(Puesto, PuestoAdmin)
 
-class DepartamentoAdmin(CamposDeNominaMixin, EmpresaFilterAdmin):
-    campos_nomina = ('id_departamento', 'descripcion')
+class DepartamentoAdmin(NumeroDeNominaMixin, EmpresaFilterAdmin):
+    campo_numero = 'id_departamento'
     model_class = Departamento
     pk_field_name = 'id_departamento'
     exclude = ('empresa',)  # 👈 Asegura que se excluya de la vista
@@ -1512,8 +1520,8 @@ def matriz_competencias_html(queryset, guardados_ids, url_agregar='', copiar=Non
 '''
 
 
-class EmpleadoAdmin(CamposDeNominaMixin, CatalogosOrdenadosAdmin, EmpresaFilterAdmin):
-    campos_nomina = ('id_empleado', 'nombre_largo', 'id_departamento', 'id_puesto', 'estado_empleado', 'fechaalta', 'CorreoElectronico')
+class EmpleadoAdmin(NumeroDeNominaMixin, CatalogosOrdenadosAdmin, EmpresaFilterAdmin):
+    campo_numero = 'id_empleado'
     form = EmpleadoAdminForm  
     model_class = Empleado
     pk_field_name = 'id_empleado'
@@ -1555,7 +1563,8 @@ class EmpleadoAdmin(CamposDeNominaMixin, CatalogosOrdenadosAdmin, EmpresaFilterA
         
         if obj:
             # 1. Instanciamos tu formulario personalizado
-            form = EmpleadoAdminForm(instance=obj)
+            # (con request: los combos de puesto, departamento y jefe solo traen los de la empresa activa)
+            form = EmpleadoAdminForm(instance=obj, request=request)
             
             # 🌟 ACCIÓN CLAVE: Forzamos al campo interno a aceptar TODAS las competencias unificadas
             queryset = form.queryset_competencias_custom
@@ -1565,6 +1574,8 @@ class EmpleadoAdmin(CamposDeNominaMixin, CatalogosOrdenadosAdmin, EmpresaFilterA
             guardados_ids = set(EmpleadoCompetenciaAsignada.objects.filter(
                 id_empleado_id=obj.pk
             ).values_list('id_competencia_id', flat=True))
+            if request.method == 'POST':   # si el guardado trae errores, se conservan las que se acaban de palomear
+                guardados_ids = {int(i) for i in request.POST.getlist('competencias_check') if i.isdigit()}
 
             if queryset.exists():
                 url_agregar = reverse(f'{self.admin_site.name}:rh_empleado_agregar_competencia', args=[obj.pk])
@@ -1577,13 +1588,15 @@ class EmpleadoAdmin(CamposDeNominaMixin, CatalogosOrdenadosAdmin, EmpresaFilterA
         
         # 🌟 PASO COMPLEMENTARIO OBLIGATORIO PARA UNFOLD:
         # Inyectamos el objeto de formulario procesado en el contexto para que reemplace al predeterminado
-        extra_context['adminform'] = admin.helpers.AdminForm(
-            form,
-            list(self.get_fieldsets(request, obj)),
-            self.get_prepopulated_fields(request, obj),
-            self.get_readonly_fields(request, obj),
-            model_admin=self
-        )
+        # (al guardar no: si hay errores, el de Django trae los mensajes y lo que se capturó)
+        if obj and request.method != 'POST':
+            extra_context['adminform'] = admin.helpers.AdminForm(
+                form,
+                list(self.get_fieldsets(request, obj)),
+                self.get_prepopulated_fields(request, obj),
+                self.get_readonly_fields(request, obj),
+                model_admin=self
+            )
         
         return super().change_view(request, object_id, form_url, extra_context=extra_context)
 
