@@ -19,6 +19,7 @@ from django.urls import path, include
 from django.views.generic import RedirectView
 from rh import views  # <-- ESTA ES LA LÍNEA MÁGICA QUE FALTABA
 from rh.admin import admin_site, procesar_evaluaciones_loading_view
+from rh import enlaces
 from rh.views import probar_correo_view, CustomAdminLoginView, dashboard_modulos_view
 urlpatterns = [
 
@@ -45,6 +46,9 @@ urlpatterns = [
     path('admin/panel-evaluacion/', views.panel_evaluacion_view, name='panel_evaluacion'),    
     path('admin/panel-evaluacion/<int:subordinado_id>/', views.panel_evaluacion_view, name='panel_evaluacion_subordinado'),
     path('admin/asignacion-competencias/', views.asignacion_competencias_view, name='asignacion_competencias'),
+
+    path('admin/enlaces-evaluacion/', enlaces.enlaces_evaluacion_view, name='enlaces_evaluacion'),
+    path('admin/enlaces-evaluacion/generar/', enlaces.generar_enlaces_view, name='generar_enlaces_evaluacion'),
 
     # 🔒 RUTA PARA EL CAMBIO DE CONTRASEÑA OBLIGATORIO
     path('cambiar-password-obligatorio/', views.cambiar_password_obligatorio, name='cambiar_password_obligatorio'),

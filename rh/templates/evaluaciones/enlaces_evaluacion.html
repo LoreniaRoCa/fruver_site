@@ -1,0 +1,181 @@
+{% extends 'admin/base_site.html' %}
+
+{% block content %}
+<style>
+    .enl { --v:#5b893f; --vf:#f1f7ec; --t:#111827; --t2:#4b5563; --b:#e5e7eb; --c:#fff; --a:#b45309; --af:#fef3c7; --r:#b91c1c; --rf:#fee2e2;
+           max-width: 80rem; margin: 0 auto; padding: 24px 16px 48px; color: var(--t); }
+    html.dark .enl, html.dark .enl-dialogo { --v:#93c375; --vf:rgba(114,166,81,.15); --t:#f4f4f5; --t2:#a1a1aa; --b:#3f3f46; --c:#18181b; --a:#fbbf24; --af:rgba(217,119,6,.2); --r:#fca5a5; --rf:rgba(220,38,38,.2); }
+    .enl h1 { font-size: 22px; font-weight: 800; margin: 0 0 4px; }
+    .enl p { margin: 0; color: var(--t2); font-size: 14px; }
+    .enl p.enl-aviso { margin: 16px 0; padding: 12px 16px; border-radius: 10px; background: var(--af); color: var(--a); font-size: 13px; }
+    .enl p.enl-aviso.error { background: var(--rf); color: var(--r); }
+    .enl-barra { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; align-items: center; }
+    .enl-barra select, .enl-barra input { font-size: 14px; padding: 8px 10px; border: 1px solid var(--b); border-radius: 8px; background: var(--c); color: var(--t); }
+    .enl-barra input { flex: 1; min-width: 200px; }
+    .enl-btn { font-size: 13px; font-weight: 600; padding: 8px 12px; border: 1px solid var(--b); border-radius: 8px; background: var(--c); color: var(--t); cursor: pointer; text-decoration: none; display: inline-block; white-space: nowrap; }
+    .enl-btn:hover { border-color: var(--v); }
+    .enl-btn.primario { background: #5b893f; border-color: #5b893f; color: #fff; }
+    .enl-btn:disabled { opacity: .5; cursor: not-allowed; }
+    .enl-tabla { overflow-x: auto; border: 1px solid var(--b); border-radius: 12px; background: var(--c); }
+    .enl table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .enl th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--t2); padding: 10px 12px; border-bottom: 1px solid var(--b); }
+    .enl td { padding: 10px 12px; border-bottom: 1px solid var(--b); vertical-align: middle; }
+    .enl td small { color: var(--t2); display: block; }
+    .enl-chip { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--vf); color: var(--v); white-space: nowrap; }
+    .enl-chip.a { background: var(--af); color: var(--a); } .enl-chip.r { background: var(--rf); color: var(--r); }
+    .enl-dialogo { --c:#fff; --t:#111827; --t2:#4b5563; --b:#e5e7eb; border: 0; border-radius: 16px; padding: 24px; width: min(420px, 92vw); margin: auto; background: var(--c); color: var(--t); text-align: center; }
+    .enl-dialogo::backdrop { background: rgba(0,0,0,.5); }
+    .enl-dialogo h2 { font-size: 17px; font-weight: 700; margin: 0 0 2px; }
+    .enl-dialogo p { font-size: 13px; color: var(--t2); margin: 0 0 10px; }
+    .enl-dialogo .qr svg { width: 220px; height: 220px; margin: 0 auto; display: block; }
+    .enl-dialogo .acciones { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+    .enl [hidden] { display: none !important; }
+</style>
+
+<div class="enl">
+    <h1>Enlaces de evaluación</h1>
+    {% if not evaluacion %}
+    <p class="enl-aviso error">No hay una evaluación abierta en esta empresa.</p>
+    {% else %}
+    <p>{{ evaluacion.descripcion }} · los enlaces sirven hasta el {{ evaluacion.fecha_final|date:"d/m/Y" }}</p>
+    {% if vencida %}<p class="enl-aviso error">La evaluación ya venció. Amplía su fecha final en Configurar Evaluaciones para generar enlaces.</p>{% endif %}
+    <p class="enl-aviso">El enlace entra directo como esa persona, sin contraseña. Entrégalo en privado: no lo mandes a grupos ni dejes los QR a la vista.</p>
+
+    <div class="enl-barra">
+        <select id="enl-estado" aria-label="Estado"><option value="pend">Por contestar</option><option value="">Todos</option></select>
+        <select id="enl-contacto" aria-label="Correo"><option value="no">Sin correo propio</option><option value="">Cualquier correo</option></select>
+        <input type="search" id="enl-buscar" placeholder="Buscar por nombre o departamento…">
+        <button type="button" class="enl-btn primario" id="enl-todos" {% if vencida %}disabled{% endif %}>Imprimir QR de la lista (<span id="enl-n">0</span>)</button>
+    </div>
+    <p class="enl-aviso error" id="enl-error" role="alert" hidden></p>
+
+    <div class="enl-tabla"><table>
+        <thead><tr><th>Colaborador</th><th>Correo</th><th>Autoevaluación</th><th>Su equipo</th><th></th></tr></thead>
+        <tbody>
+        {% for f in filas %}
+        <tr data-id="{{ f.empleado.pk }}" data-pend="{% if f.pendiente %}1{% endif %}" data-propio="{% if f.contacto == 'propio' %}1{% endif %}"
+            data-enlace="{% if not f.motivo %}1{% endif %}" data-texto="{{ f.empleado.nombre_largo|lower }} {{ f.empleado.id_departamento|default_if_none:''|lower }}">
+            <td><b>{{ f.empleado.nombre_largo }}</b><small>{{ f.empleado.id_departamento|default_if_none:"" }}</small></td>
+            <td>{% if f.contacto == 'sin' %}<span class="enl-chip r">Sin correo</span>{% elif f.contacto == 'compartido' %}<span class="enl-chip a">Compartido entre {{ f.comparten }}</span>{% else %}<span class="enl-chip">Propio</span>{% endif %}</td>
+            <td>{% if not f.empleado.se_evalua %}No aplica{% elif f.falta_auto %}<span class="enl-chip a">Pendiente</span>{% else %}<span class="enl-chip">Completa</span>{% endif %}</td>
+            <td>{% if f.equipo %}{{ f.equipo_listos }} de {{ f.equipo }}{% else %}—{% endif %}</td>
+            <td>{% if f.motivo %}<small>{{ f.motivo }}</small>{% else %}<button type="button" class="enl-btn js-enlace" {% if vencida %}disabled{% endif %}>Ver enlace</button>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        <tr id="enl-vacio" hidden><td colspan="5" style="text-align:center">No hay colaboradores con esos filtros.</td></tr>
+        </tbody>
+    </table></div>
+    {% endif %}
+</div>
+
+<dialog class="enl-dialogo" id="enl-dialogo">
+    <h2 id="enl-nombre"></h2>
+    <p id="enl-vigencia"></p>
+    <div class="qr" id="enl-qr"></div>
+    <div class="acciones">
+        <button type="button" class="enl-btn" id="enl-copiar">Copiar enlace</button>
+        <a class="enl-btn primario" id="enl-whatsapp" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+        <button type="button" class="enl-btn" id="enl-imprimir">Imprimir QR</button>
+        <button type="button" class="enl-btn" id="enl-cerrar">Cerrar</button>
+    </div>
+</dialog>
+
+<form id="enl-csrf" hidden>{% csrf_token %}</form>
+<script>
+(function () {
+    var filas = Array.prototype.slice.call(document.querySelectorAll('.enl tr[data-id]'));
+    if (!document.getElementById('enl-estado')) return;
+    var $ = function (id) { return document.getElementById(id); };
+    var dialogo = $('enl-dialogo'), actual = null, datos = null;
+
+    function visibles() { return filas.filter(function (f) { return !f.hidden; }); }
+    function filtrar() {
+        var pend = $('enl-estado').value, contacto = $('enl-contacto').value, texto = $('enl-buscar').value.trim().toLowerCase();
+        filas.forEach(function (f) {
+            f.hidden = (pend && !f.dataset.pend) || (contacto && !!f.dataset.propio) || (!!texto && f.dataset.texto.indexOf(texto) < 0);
+        });
+        $('enl-vacio').hidden = visibles().length > 0;
+        var n = visibles().filter(function (f) { return f.dataset.enlace; }).length;
+        $('enl-n').textContent = n;
+        $('enl-todos').disabled = !n || {{ vencida|yesno:"true,false" }};
+    }
+    ['enl-estado', 'enl-contacto'].forEach(function (id) { $(id).addEventListener('change', filtrar); });
+    $('enl-buscar').addEventListener('input', filtrar);
+
+    function error(texto) { $('enl-error').textContent = texto; $('enl-error').hidden = !texto; }
+    function pedir(ids) {
+        var cuerpo = new FormData();
+        ids.forEach(function (i) { cuerpo.append('ids', i); });
+        error('');
+        return fetch("{% url 'generar_enlaces_evaluacion' %}", { method: 'POST', body: cuerpo, credentials: 'same-origin',
+            headers: { 'X-CSRFToken': document.querySelector('#enl-csrf input').value } })
+            .then(function (r) { return r.json().catch(function () { throw new Error('No se pudo generar el enlace. Vuelve a iniciar sesión e inténtalo de nuevo.'); })
+                .then(function (j) { if (!r.ok) throw new Error(j.error || 'No se pudo generar el enlace.'); return j; }); });
+    }
+
+    filas.forEach(function (f) {
+        var boton = f.querySelector('.js-enlace');
+        if (boton) boton.addEventListener('click', function () {
+            boton.disabled = true;
+            pedir([f.dataset.id]).then(function (j) {
+                datos = j; actual = j.enlaces[0];
+                $('enl-nombre').textContent = actual.nombre;
+                $('enl-vigencia').textContent = 'Sirve hasta el ' + j.vigencia;
+                $('enl-qr').innerHTML = actual.qr;   // SVG generado por el portal
+                $('enl-copiar').textContent = 'Copiar enlace';
+                $('enl-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent('Hola ' + actual.nombre + ', este es tu enlace personal para contestar la ' +
+                    j.evaluacion + '. Sirve hasta el ' + j.vigencia + '; no lo compartas: ' + actual.url);
+                dialogo.showModal();
+            }).catch(function (e) { error(e.message); }).finally(function () { boton.disabled = false; });
+        });
+    });
+
+    $('enl-cerrar').onclick = function () { dialogo.close(); };
+    dialogo.addEventListener('close', function () { actual = null; $('enl-qr').innerHTML = ''; $('enl-whatsapp').removeAttribute('href'); });
+    $('enl-copiar').onclick = function () {
+        var boton = this, url = actual.url;
+        (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { boton.textContent = 'Copiado'; })
+            .catch(function () { window.prompt('Copia el enlace:', url); });
+    };
+
+    function escribir(doc, padre, etiqueta, texto) { var e = doc.createElement(etiqueta); e.textContent = texto; padre.appendChild(e); }
+    function imprimir(v, j, lista) {
+        var d = v.document;
+        d.title = 'QR de evaluación';
+        var estilo = d.createElement('style');
+        estilo.textContent = 'body{font-family:Arial,sans-serif;margin:12mm;display:grid;grid-template-columns:1fr 1fr;gap:6mm}' +
+            '.t{border:1px dashed #888;padding:6mm;text-align:center;break-inside:avoid}svg{width:50mm;height:50mm}' +
+            'h2{font-size:13pt;margin:0}p{font-size:9.5pt;margin:1.5mm 0}@page{size:letter;margin:0}';
+        d.head.appendChild(estilo);
+        lista.forEach(function (x) {
+            var t = d.createElement('div'); t.className = 't';
+            escribir(d, t, 'h2', x.nombre); escribir(d, t, 'p', x.departamento);
+            var q = d.createElement('div'); q.innerHTML = x.qr; t.appendChild(q);
+            escribir(d, t, 'p', j.evaluacion + ' · sirve hasta el ' + j.vigencia);
+            escribir(d, t, 'p', 'Escanéalo con la cámara de tu celular. Es personal: no lo compartas.');
+            d.body.appendChild(t);
+        });
+        v.focus(); v.print();
+    }
+    $('enl-imprimir').onclick = function () {
+        var v = window.open('', '_blank');
+        if (!v) { dialogo.close(); return error('El navegador bloqueó la ventana de impresión. Permite las ventanas emergentes.'); }
+        imprimir(v, datos, [actual]);
+    };
+    $('enl-todos').onclick = function () {
+        var ids = visibles().filter(function (f) { return f.dataset.enlace; }).map(function (f) { return f.dataset.id; });
+        if (!ids.length || !confirm('Se imprimirán ' + ids.length + ' códigos QR personales. ¿Continuar?')) return;
+        var v = window.open('', '_blank'), boton = this;   // se abre con el clic para que no la bloquee el navegador
+        if (!v) return error('El navegador bloqueó la ventana de impresión. Permite las ventanas emergentes.');
+        boton.disabled = true;
+        var todos = [], info = null;
+        (function lote(i) {
+            if (i >= ids.length) return Promise.resolve();
+            return pedir(ids.slice(i, i + 50)).then(function (j) { info = j; todos = todos.concat(j.enlaces); return lote(i + 50); });
+        })(0).then(function () { imprimir(v, info, todos); })
+            .catch(function (e) { v.close(); error(e.message); }).finally(filtrar);
+    };
+    filtrar();
+})();
+</script>
+{% endblock %}

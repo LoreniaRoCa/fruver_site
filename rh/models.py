@@ -218,6 +218,7 @@ class Evaluacion(models.Model):
             ("ver_panel_evaluacion", "Puede ver la vista: Mi Panel de Evaluación"),
             ("ver_consolidado_resultados", "Puede ver la vista: Consolidado Resultados"),
             ("ver_asignacion_competencias", "Puede ver la vista: Asignación de Competencias"),
+            ("generar_enlaces_evaluacion", "Puede ver la vista: Enlaces de evaluación (entran como el empleado)"),
         ]
 class EvaluacionDet(models.Model):
     id_evaluacion = models.ForeignKey(Evaluacion, models.DO_NOTHING, db_column='id_evaluacion')
