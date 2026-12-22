@@ -2,6 +2,12 @@
 
 {% block extrahead %}
 {{ block.super }}
+{% include "app_web_head.html" %}
+<style>
+    /* 1280px = punto en que Unfold deja fijo el menú lateral */
+    @media (min-width: 1280px) { .fruver-barra-superior { display: none !important; } }
+    .fruver-barra-superior { margin-bottom: 0 !important; }
+</style>
 <script>
     (function() {
         function traducirYLimpiarUnfold() {
@@ -9,10 +15,12 @@
             document.querySelectorAll("span, div, header").forEach(function (el) {
                 if (el.children.length === 0 && el.textContent.trim().toLowerCase().includes("welcome")) {
                     // Buscar el contenedor de la barra superior y ocultarlo
+                    // En computadora se oculta toda la barra; en celular se queda porque ahí está el botón del menú
                     let topHeaderContainer = el.closest(".border-b") || el.closest("header") || el.parentElement;
                     if (topHeaderContainer && !topHeaderContainer.closest("#sidebar") && !topHeaderContainer.closest("nav")) {
-                        topHeaderContainer.style.display = "none";
+                        topHeaderContainer.classList.add("fruver-barra-superior");
                     }
+                    el.textContent = (document.title.split("|")[0] || "").trim();
                 }
             });
 

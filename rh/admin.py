@@ -35,6 +35,50 @@ class CustomActionForm(ActionForm):
             self.fields['action'].choices = choices
 
 
+def opcion_vacaciones_visible(user, ruta):
+    """Si la opción de Vacaciones del menú ya está liberada para el usuario
+    (sus opciones son 'solo superusuario' hasta que se libere; en MODO_PRUEBA se muestran)."""
+    from django.conf import settings
+    from core_app.models import OpcionModulo
+    opcion = OpcionModulo.objects.filter(link__startswith=f'/admin/rh/vacaciones/{ruta}', modulo__activo=True).first()
+    if opcion is None:
+        return False
+    return not opcion.solo_superusuario or user.is_superuser or settings.MODO_PRUEBA
+
+
+def vacaciones_para_rh(user):
+    """Si el usuario autoriza vacaciones como RH y el menú de Vacaciones ya está liberado para él."""
+    if not (user.is_superuser or user.has_perm('vacaciones.autorizar_rh')):
+        return False
+    return opcion_vacaciones_visible(user, 'aprobaciones')
+
+
+def es_administrador_rh(user):
+    """Superusuario o personal de RH (autoriza vacaciones o ve el consolidado de evaluaciones)."""
+    return (user.is_superuser or user.has_perm('vacaciones.autorizar_rh')
+            or user.has_perm('rh.ver_consolidado_resultados'))
+
+
+def inicio_empleado(request, empresa_activa):
+    """A dónde entra un usuario normal al módulo de RH:
+    1) evaluación abierta -> Mi Panel de Evaluación
+    2) jefe con vacaciones esperando su visto bueno -> Aprobaciones
+    3) si no -> Solicitar vacaciones.
+    None si no aplica ninguna (usuario sin empleado ligado o Vacaciones aún no liberado)."""
+    from vacaciones.models import SolicitudVacaciones
+    yo = Empleado.objects.filter(user=request.user).first()
+    if yo is None:
+        return None
+    if Evaluacion.objects.filter(empresa_id=empresa_activa, cerrada=False).exists():
+        return 'panel_evaluacion'
+    pendientes = SolicitudVacaciones.objects.filter(estatus=SolicitudVacaciones.PENDIENTE_JEFE, empleado__id_jefe=yo).exists()
+    if pendientes and opcion_vacaciones_visible(request.user, 'aprobaciones'):
+        return 'vacaciones:aprobaciones'
+    if opcion_vacaciones_visible(request.user, 'solicitar'):
+        return 'vacaciones:solicitar'
+    return None
+
+
 class CustomAdminSite(UnfoldAdminSite):
     index_template = "admin/index_dashboard.html"
 
@@ -69,6 +113,17 @@ class CustomAdminSite(UnfoldAdminSite):
         empresa_activa = request.session.get('empresa_activa') or request.session.get('empresa_id')
         
         extra_context = extra_context or {}
+
+        # Usuario normal (no superusuario ni de RH): directo a lo que tiene que hacer
+        if not es_administrador_rh(request.user):
+            destino = inicio_empleado(request, empresa_activa)
+            if destino:
+                return redirect(destino)
+
+        # Sin evaluación abierta, RH entra directo a las vacaciones pendientes por autorizar
+        # (en lugar de un tablero de evaluaciones en blanco), si ya tiene Vacaciones disponible
+        if not Evaluacion.objects.filter(empresa_id=empresa_activa, cerrada=False).exists() and vacaciones_para_rh(request.user):
+            return redirect('vacaciones:aprobaciones')
 
         # El tablero de avance de evaluaciones solo lo ve quien tiene acceso a "Consolidado Resultados"
         puede_ver_tablero = request.user.is_superuser or request.user.has_perm('rh.ver_consolidado_resultados')

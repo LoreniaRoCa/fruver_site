@@ -1,0 +1,82 @@
+{% extends 'vacaciones/base.html' %}
+{% load vacaciones_extras %}
+{% block title %}Comparativo con nómina{% endblock %}
+{% block vac_contenido %}
+<div class="vac-encabezado">
+    <div>
+        <h1>Comparativo con nómina</h1>
+        <p>Saldo del portal contra el calculado con las vacaciones capturadas en CONTPAQi Nóminas.
+           {% if sincronizacion %}Nómina actualizada: {{ sincronizacion.fecha_inicio|date:"d/m/Y H:i" }}.
+           {% else %}<span style="color:var(--vac-rojo)">Aún no se ha subido la información de nómina (proceso 7).</span>{% endif %}</p>
+    </div>
+    <div class="vac-acciones">
+        <a class="vac-btn" href="?excel=1"><span class="material-symbols-outlined">download</span>Excel completo</a>
+    </div>
+</div>
+
+<div class="vac-tarjetas">
+    <div class="vac-tarjeta"><div class="sub">EMPLEADOS ACTIVOS</div><div style="font-size:24px;font-weight:800">{{ filas|length }}</div></div>
+    <div class="vac-tarjeta"><div class="sub">CON DÍAS EN NÓMINA DESPUÉS DEL CORTE</div><div style="font-size:24px;font-weight:800">{{ desde_corte }}</div>
+        <div class="sub">Esos días aún no se descuentan en el portal</div></div>
+    <div class="vac-tarjeta"><div class="sub">NO CUADRAN CON NINGÚN CÁLCULO</div><div style="font-size:24px;font-weight:800">{{ con_diferencia }}</div></div>
+</div>
+
+<div class="vac-panel">
+    <div class="vac-filtros">
+        <input type="search" id="buscar" placeholder="Buscar por nombre o número..." style="flex:1;min-width:220px">
+        <label class="sub"><input type="checkbox" id="solo-dif"> Solo los que no cuadran</label>
+        <span class="sub" id="contador" style="color:var(--vac-suave)">{{ filas|length }} empleados</span>
+    </div>
+    <div class="vac-tabla-contenedor">
+        <table class="vac-tabla" id="tabla">
+            <thead><tr>
+                <th class="num">#</th><th style="min-width:240px">Empleado</th>
+                <th class="num" title="Corresponden − disfrutados − en trámite (solicitudes del portal)">Disponibles portal</th>
+                <th class="num" title="Vacaciones capturadas en nómina después de la fecha de corte del portal">En nómina desde el corte</th>
+                <th class="num" title="Disponibles del portal restando lo capturado en nómina después del corte">Portal descontando nómina</th>
+                <th class="num" title="Todo lo que corresponde desde el ingreso − todo lo tomado en nómina">Saldo histórico nómina</th>
+                <th class="num" title="Días del último aniversario − lo tomado en nómina desde esa fecha">Pendientes del periodo</th>
+                <th>Observaciones</th>
+            </tr></thead>
+            <tbody>
+            {% for f in filas %}
+                <tr data-buscar="{{ f.emp.nombre_largo|lower }} {{ f.emp.id_empleado }}" data-dif="{% if f.dif_hist and f.dif_periodo %}1{% endif %}">
+                    <td class="num">{{ f.emp.id_empleado }}</td>
+                    <td><a href="{% url 'vacaciones:empleado' f.emp.pk %}">{{ f.emp.nombre_largo }}</a>
+                        <div class="sub">Ingreso {{ f.emp.fechaalta|date:"d/m/Y"|default:"—" }} · {{ f.anios }} año{{ f.anios|pluralize }}</div></td>
+                    <td class="num">{{ f.disponibles|dias }}</td>
+                    <td class="num">{% if f.desde_corte %}<strong style="color:var(--vac-ambar)">{{ f.desde_corte|dias }}</strong>{% else %}—{% endif %}</td>
+                    <td class="num"><strong>{{ f.ajustado|dias }}</strong></td>
+                    <td class="num" {% if not f.dif_hist %}style="color:var(--vac-verde);font-weight:700"{% endif %}>{{ f.saldo_hist|dias }}</td>
+                    <td class="num" {% if not f.dif_periodo %}style="color:var(--vac-verde);font-weight:700"{% endif %}>{{ f.pend_periodo|dias }}</td>
+                    <td class="sub">
+                        {% if f.sin_corte %}<span class="vac-marca">Sin corte</span>{% endif %}
+                        {% if not f.dif_hist %}Cuadra con el saldo histórico.{% elif not f.dif_periodo %}Cuadra con el periodo actual.{% else %}No cuadra: revisar con el Excel de RH.{% endif %}
+                        {% if f.saldo_hist < 0 %}Nómina tiene más días tomados que los que corresponden.{% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+<script>
+(function () {
+    var filas = document.querySelectorAll("#tabla tbody tr");
+    var buscar = document.getElementById("buscar"), soloDif = document.getElementById("solo-dif");
+    function filtrar() {
+        var texto = buscar.value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+        var n = 0;
+        filas.forEach(function (tr) {
+            var ok = (!texto || tr.dataset.buscar.normalize("NFD").replace(/[̀-ͯ]/g, "").indexOf(texto) !== -1)
+                     && (!soloDif.checked || tr.dataset.dif);
+            tr.style.display = ok ? "" : "none";
+            if (ok) n++;
+        });
+        document.getElementById("contador").textContent = n + " empleados";
+    }
+    buscar.addEventListener("input", filtrar);
+    soloDif.addEventListener("change", filtrar);
+})();
+</script>
+{% endblock %}

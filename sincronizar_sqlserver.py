@@ -3,11 +3,12 @@ Sube información de SQL Server a Supabase (Postgres) y deja registro en rep_bit
 
 No depende de Django: corre en cualquier equipo con Python 3.10+ y el driver ODBC "SQL Server".
     python sincronizar_sqlserver.py 1      (1 = Inventario, 2 = Detalle de Ventas, 3 = Proceso de maquila, 4 = Cajas por empleado, 5 = Pallets,
-                                            6 = Catálogos de RH desde nómina)
+                                            6 = Catálogos de RH desde nómina, 7 = Vacaciones y periodos de nómina)
     python sincronizar_sqlserver.py 6 --simular     (hace todo y lo deshace al final: solo muestra el resumen)
 
 Lee del .env (misma carpeta): SQL_SERVER, SQL_DATABASE, SQL_USER, SQL_PASSWORD y
 DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT (la conexión a Supabase del portal).
+Con MODO_PRUEBA=1 sube a la copia local (DB_PRUEBA_*), igual que el portal: ver core/modo_prueba.py.
 El proceso 6 usa además NOM_SQL_SERVER, NOM_SQL_USER, NOM_SQL_PASSWORD y NOM_EMPRESAS (ver abajo).
 El portal también lo usa desde `python manage.py subirsqlserver --tabla N`.
 """
@@ -24,6 +25,8 @@ from psycopg2.extras import execute_values
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / '.env', override=True)
+sys.path.insert(0, str(BASE_DIR))
+from core import modo_prueba  # noqa: E402
 
 
 def consulta_inventario():
@@ -78,14 +81,9 @@ PROCESOS = {
 
 
 def conectar_supabase():
-    return psycopg2.connect(
-        dbname=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
-        host=os.getenv("DB_HOST"),
-        port=int(os.getenv("DB_PORT") or 6543),
-        connect_timeout=30,
-    )
+    if modo_prueba.activo():
+        print("MODO PRUEBA: se sube a la copia local, no a Supabase.")
+    return psycopg2.connect(**modo_prueba.conexion(), connect_timeout=30)
 
 
 def conectar_sqlserver():
@@ -256,8 +254,55 @@ def sincronizar_catalogos_rh(pg, salida=print):
     return total, "\n".join(resumen)
 
 
+# ---------------------------------------------------------------------------------------------------------
+#   Proceso 7: vacaciones capturadas en nómina y periodos de pago (copia de solo lectura para el portal)
+# ---------------------------------------------------------------------------------------------------------
+# Reemplaza por empresa vac_nomina_vacacion (nom10014) y vac_nomina_periodo (nom10002). El portal las usa en
+# "Por periodo de pago" y "Comparativo con nómina"; nunca se escribe en CONTPAQi.
+
+CONSULTA_PERIODOS = ("SELECT p.idperiodo, t.nombretipoperiodo, p.numeroperiodo, p.ejercicio, p.fechainicio, p.fechafin, p.afectado "
+                     "FROM dbo.nom10002 p JOIN dbo.nom10023 t ON t.idtipoperiodo = p.idtipoperiodo")
+CONSULTA_VACACIONES = ("SELECT idtcontrolvacaciones, idempleado, ejercicio, diasvacaciones, diasprimavacacional, "
+                       "fechainicio, fechafin, fechapago FROM dbo.nom10014")
+
+
+def sincronizar_vacaciones_nomina(pg, salida=print):
+    empresas = empresas_nomina()
+    if not empresas:
+        raise ValueError("Falta NOM_EMPRESAS en el .env (ej. NOM_EMPRESAS=FRUSA:base_frusa;FRUPA:base_frupa).")
+    total, resumen = 0, []
+    for empresa, base in empresas.items():
+        salida(f"[Vacaciones de nómina] {empresa}: consultando {base}...")
+        sql = conectar_nomina(base)
+        try:
+            cur_sql = sql.cursor()
+            periodos = cur_sql.execute(CONSULTA_PERIODOS).fetchall()
+            vacaciones = cur_sql.execute(CONSULTA_VACACIONES).fetchall()
+        finally:
+            sql.close()
+        with pg.cursor() as cur:
+            cur.execute("DELETE FROM public.vac_nomina_periodo WHERE empresa = %s", [empresa])
+            execute_values(cur, "INSERT INTO public.vac_nomina_periodo "
+                                "(empresa, id_periodo, tipo, numero, ejercicio, fecha_inicio, fecha_fin, afectado) VALUES %s",
+                           [(empresa, int(i), _texto(t), int(n), int(e), _fecha(fi), _fecha(ff), bool(a))
+                            for i, t, n, e, fi, ff, a in periodos if fi and ff])
+            cur.execute("DELETE FROM public.vac_nomina_vacacion WHERE empresa = %s", [empresa])
+            execute_values(cur, "INSERT INTO public.vac_nomina_vacacion "
+                                "(empresa, id_control, id_empleado, ejercicio, dias, dias_prima, fecha_inicio, fecha_fin, fecha_pago) VALUES %s",
+                           [(empresa, int(i), int(emp), int(e or 0), float(d or 0), float(p or 0), _fecha(fi), _fecha(ff), _fecha(fp))
+                            for i, emp, e, d, p, fi, ff, fp in vacaciones if fi and ff])
+        linea = f"{empresa}: {len(periodos)} periodos y {len(vacaciones)} registros de vacaciones"
+        salida(f"[Vacaciones de nómina] {linea}")
+        resumen.append(linea)
+        total += len(periodos) + len(vacaciones)
+    return total, "\n".join(resumen)
+
+
 # Procesos que no son "consulta y reemplazo de tabla": reciben la conexión a Supabase (en una transacción)
-ESPECIALES = {6: ("Catálogos de RH", "rh_empleado, rh_puesto, rh_departamento", sincronizar_catalogos_rh)}
+ESPECIALES = {
+    6: ("Catálogos de RH", "rh_empleado, rh_puesto, rh_departamento", sincronizar_catalogos_rh),
+    7: ("Vacaciones de nómina", "vac_nomina_vacacion, vac_nomina_periodo", sincronizar_vacaciones_nomina),
+}
 
 
 class Bitacora:

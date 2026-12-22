@@ -1,0 +1,107 @@
+{% extends 'vacaciones/base.html' %}
+{% load vacaciones_extras %}
+{% block title %}Vacaciones por periodo de pago{% endblock %}
+{% block vac_contenido %}
+<div class="vac-encabezado">
+    <div>
+        <h1>Vacaciones por periodo de pago</h1>
+        <p>Días autorizados en el portal para el periodo, contra lo que ya está capturado en CONTPAQi Nóminas.
+           Captura en nómina lo que aparece como <strong>Por capturar</strong>.</p>
+    </div>
+    <div class="vac-acciones">
+        <a class="vac-btn" href="?{{ parametros }}{% if parametros %}&amp;{% endif %}excel=1"><span class="material-symbols-outlined">download</span>Excel</a>
+    </div>
+</div>
+
+<div class="vac-panel">
+    <form method="get" class="vac-filtros" id="form-periodo">
+        <label class="sub" for="periodo">Periodo de pago</label>
+        <select name="periodo" id="periodo" style="min-width:300px">
+            <option value="">Rango de fechas…</option>
+            {% for p in periodos %}
+                <option value="{{ p.pk }}" {% if periodo and p.pk == periodo.pk %}selected{% endif %}>
+                    {{ p.tipo }} {{ p.numero }}/{{ p.ejercicio }} · {{ p.fecha_inicio|date:"D d/m" }} al {{ p.fecha_fin|date:"D d/m/Y" }}{% if p.afectado %} · cerrado{% endif %}</option>
+            {% endfor %}
+        </select>
+        <label class="sub" for="desde">Del</label>
+        <input type="date" name="desde" id="desde" value="{{ desde|date:'Y-m-d' }}">
+        <label class="sub" for="hasta">al</label>
+        <input type="date" name="hasta" id="hasta" value="{{ hasta|date:'Y-m-d' }}">
+        <button type="submit" class="vac-btn vac-btn-primario"><span class="material-symbols-outlined">search</span>Ver</button>
+        <span class="sub" style="margin-left:auto;color:var(--vac-suave)">
+            {% if sincronizacion %}Nómina actualizada: {{ sincronizacion.fecha_inicio|date:"d/m/Y H:i" }}
+            {% else %}<span style="color:var(--vac-rojo)">Aún no se ha subido la información de nómina (proceso 7).</span>{% endif %}
+        </span>
+    </form>
+    {% if not periodos %}
+    <div class="vac-mensaje warning" style="margin:12px 16px">No hay periodos de nómina para esta empresa. Se ven al correr el proceso 7 de sincronización.</div>
+    {% endif %}
+
+    <div class="vac-tarjetas" style="padding:16px 16px 0">
+        {% for clave, est in estados.items %}
+        <div class="vac-tarjeta" style="padding:12px">
+            <div class="sub" style="text-transform:uppercase;font-size:11px;font-weight:700;color:var(--vac-suave)">{{ est.0 }}</div>
+            <div style="font-size:24px;font-weight:800">{% for k, n in resumen.items %}{% if k == clave %}{{ n }}{% endif %}{% endfor %}</div>
+            {% if clave == 'por_capturar' and faltan_total %}<div class="sub">{{ faltan_total|dias }} día{{ faltan_total|pluralize }} por capturar</div>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="vac-filtros">
+        <input type="search" id="buscar" placeholder="Buscar por nombre o número..." style="flex:1;min-width:220px">
+        <span class="sub" id="contador" style="color:var(--vac-suave)">{{ filas|length }} persona{{ filas|length|pluralize }}</span>
+    </div>
+    {% if filas %}
+    <div class="vac-tabla-contenedor">
+        <table class="vac-tabla" id="tabla">
+            <thead><tr><th class="num">#</th><th style="min-width:240px">Empleado</th><th>Estado</th><th class="num">Autorizados</th><th class="num">En nómina</th>
+                <th class="num">Faltan</th><th>Solicitudes del portal</th><th>Registros en nómina</th></tr></thead>
+            <tbody>
+            {% for f in filas %}
+                <tr data-buscar="{{ f.nombre|lower }} {{ f.numero }}">
+                    <td class="num">{{ f.numero }}</td>
+                    <td>{% if f.empleado %}<a href="{% url 'vacaciones:empleado' f.empleado.pk %}">{{ f.nombre }}</a>
+                        <div class="sub">{{ f.empleado.id_departamento|default:"" }}</div>{% else %}{{ f.nombre }}{% endif %}</td>
+                    <td><span class="vac-estatus {{ f.estado_clase }}">{{ f.estado_texto }}</span></td>
+                    <td class="num">{{ f.autorizados|dias }}{% if f.por_autorizar %}<div class="sub">+{{ f.por_autorizar|dias }} sin autorizar</div>{% endif %}</td>
+                    <td class="num">{{ f.en_nomina|dias }}</td>
+                    <td class="num">{% if f.faltan %}<strong style="color:var(--vac-ambar)">{{ f.faltan|dias }}</strong>{% else %}—{% endif %}</td>
+                    <td class="sub">{% for x in f.solicitudes %}
+                        <div>{% if x.s.estatus == 'aprobada' %}<a href="{% url 'vacaciones:formato' x.s.pk %}">{{ x.s.folio_texto }}</a>{% else %}{{ x.s.folio_texto }} ({{ x.s.get_estatus_display|lower }}){% endif %}
+                            · {{ x.desde|date:"D d/m" }}{% if x.hasta != x.desde %} al {{ x.hasta|date:"D d/m" }}{% endif %} · {{ x.dias|dias }} día{{ x.dias|pluralize }}</div>
+                        {% empty %}—{% endfor %}</td>
+                    <td class="sub">{% for x in f.nomina %}
+                        <div>{{ x.v.fecha_inicio|date:"D d/m" }}{% if x.v.fecha_fin != x.v.fecha_inicio %} al {{ x.v.fecha_fin|date:"D d/m" }}{% endif %} · {{ x.dias|dias }} día{{ x.dias|pluralize }}</div>
+                        {% empty %}—{% endfor %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="vac-vacio">No hay vacaciones del {{ desde|date:"d/m/Y" }} al {{ hasta|date:"d/m/Y" }}.</div>
+    {% endif %}
+</div>
+<script>
+(function () {
+    var sel = document.getElementById("periodo");
+    // Al elegir un periodo se consulta de inmediato; al cambiar las fechas a mano se usa el rango
+    sel.addEventListener("change", function () { if (sel.value) document.getElementById("form-periodo").submit(); });
+    ["desde", "hasta"].forEach(function (id) {
+        document.getElementById(id).addEventListener("input", function () { sel.value = ""; });
+    });
+    var filas = document.querySelectorAll("#tabla tbody tr");
+    var buscar = document.getElementById("buscar");
+    buscar.addEventListener("input", function () {
+        var texto = this.value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+        var n = 0;
+        filas.forEach(function (tr) {
+            var ok = !texto || tr.dataset.buscar.normalize("NFD").replace(/[̀-ͯ]/g, "").indexOf(texto) !== -1;
+            tr.style.display = ok ? "" : "none";
+            if (ok) n++;
+        });
+        document.getElementById("contador").textContent = n + " persona" + (n === 1 ? "" : "s");
+    });
+})();
+</script>
+{% endblock %}

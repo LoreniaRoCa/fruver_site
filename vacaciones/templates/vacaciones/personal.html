@@ -8,6 +8,7 @@
         <p>Empleados activos de {{ empresa_activa.nombre|default:"la empresa activa" }}. Haz clic en un nombre para ver su historial.</p>
     </div>
     <div class="vac-acciones">
+<a class="vac-btn" href="?excel=1"><span class="material-symbols-outlined">download</span>Excel</a>
         <a class="vac-btn" href="{% url 'vacaciones:solicitudes' %}"><span class="material-symbols-outlined">list_alt</span>Solicitudes</a>
         <a class="vac-btn vac-btn-primario" href="{% url 'vacaciones:solicitar' %}"><span class="material-symbols-outlined">add</span>Capturar formato</a>
     </div>

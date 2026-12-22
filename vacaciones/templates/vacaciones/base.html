@@ -25,6 +25,8 @@
     .vac-btn-primario:hover { filter: brightness(0.95); border-color: var(--vac-verde); }
     .vac-btn-peligro { color: var(--vac-rojo); }
     .vac-btn-chico { padding: 4px 10px; font-size: 12px; }
+    /* Botones de una fila (Formato, Cancelar): misma altura y alineados a la derecha aunque uno tenga ícono */
+    .vac-fila-acciones { display: flex; justify-content: flex-end; align-items: stretch; gap: 6px; }
 
     .vac-tarjetas { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
     .vac-tarjeta { background: var(--vac-tarjeta); border: 1px solid var(--vac-borde); border-radius: 12px; padding: 16px; }
@@ -59,6 +61,7 @@
     .vac-estatus.cancelada { background: var(--vac-fondo); color: var(--vac-suave); border: 1px solid var(--vac-borde); }
     .vac-marca { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase;
                  background: var(--vac-azul-claro); color: var(--vac-azul); margin-left: 4px; }
+    .vac-marca.anticipa { background: #fef3c7; color: #92400e; }
 
     .vac-mensaje { padding: 12px 14px; border-radius: 8px; margin-bottom: 16px; font-weight: 500; border: 1px solid transparent; }
     .vac-mensaje.success { background: var(--vac-verde-claro); color: var(--vac-verde); border-color: var(--vac-verde); }
@@ -91,6 +94,37 @@
     .vac-dialogo::backdrop { background: rgba(15, 23, 42, 0.45); }
     .vac-dialogo form { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
     .vac-dialogo h3 { margin: 0; font-size: 16px; font-weight: 800; }
+
+    /* ---- Celular ---- */
+    @media (max-width: 640px) {
+        .vac { padding: 12px; }
+        .vac-encabezado { align-items: stretch; }
+        .vac-encabezado h1 { font-size: 20px; }
+        .vac-acciones { width: 100%; }
+        .vac-acciones .vac-btn { flex: 1 1 auto; justify-content: center; padding: 10px 14px; }
+        .vac-tarjetas { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+        .vac-tarjeta { padding: 12px; }
+        .vac-tarjeta .valor { font-size: 24px; }
+        .vac-tarjeta.destacada { grid-column: 1 / -1; }
+        .vac-rejilla { grid-template-columns: 1fr; }
+        .vac-campo input, .vac-campo select, .vac-campo textarea { font-size: 16px; padding: 10px 12px; }  /* 16px evita el zoom automático de iPhone */
+        .vac-filtros > * { flex: 1 1 100%; }
+
+        /* Tablas marcadas como "tarjetas": cada renglón se vuelve una tarjeta */
+        .vac-tabla.tarjetas thead { display: none; }
+        .vac-tabla.tarjetas, .vac-tabla.tarjetas tbody { display: block; }
+        .vac-tabla.tarjetas tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 12px 14px;
+                                 border-bottom: 1px solid var(--vac-borde); }
+        .vac-tabla.tarjetas tbody tr:last-child { border-bottom: 0; }
+        .vac-tabla.tarjetas td { display: block; padding: 0; border: 0; flex: 1 1 100%; white-space: normal !important; text-align: left !important; }
+        .vac-tabla.tarjetas td.corta { flex: 0 0 auto; }
+        .vac-tabla.tarjetas td[data-etiqueta]::before { content: attr(data-etiqueta) ": "; color: var(--vac-suave); font-size: 12px; }
+        .vac-tabla.tarjetas td.sin-dato { display: none; }
+        .vac-tabla.tarjetas tbody tr:hover td { background: none; }
+        .vac-tabla.tarjetas .vac-fila-acciones, .vac-tabla.tarjetas td.acciones { display: flex; justify-content: stretch; gap: 8px; }
+        .vac-tabla.tarjetas .vac-fila-acciones:empty, .vac-tabla.tarjetas td:empty { display: none; }
+        .vac-tabla.tarjetas .vac-btn-chico { flex: 1 1 0; justify-content: center; padding: 10px 12px; font-size: 14px; }
+    }
 </style>
 
 <div class="vac">
@@ -126,7 +160,10 @@
         var textos = {
             aprobar: ["Autorizar " + btn.dataset.folio, btn.dataset.nombre, "Nota (opcional)", "Autorizar", false],
             rechazar: ["Rechazar " + btn.dataset.folio, btn.dataset.nombre, "Motivo del rechazo (mínimo 8 caracteres)", "Rechazar", true],
-            cancelar: ["Cancelar " + btn.dataset.folio, "La solicitud se cancelará y los días regresan a tu saldo.", "", "Cancelar solicitud", false]
+            cancelar: ["Cancelar " + btn.dataset.folio, "La solicitud se cancelará y los días regresan al saldo.", "", "Cancelar solicitud", false],
+            cancelar_rh: ["Cancelar vacaciones autorizadas " + btn.dataset.folio,
+                          btn.dataset.nombre + ". Los días regresan a su saldo y se le avisa por correo a la persona y a su jefe.",
+                          "Motivo de la cancelación (mínimo 8 caracteres)", "Cancelar vacaciones", true]
         }[accion];
         document.getElementById("vac-dialogo-form").action = btn.dataset.url;
         document.getElementById("vac-dialogo-accion").value = accion;

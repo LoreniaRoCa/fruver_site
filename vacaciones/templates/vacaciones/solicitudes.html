@@ -7,6 +7,7 @@
         <p>{{ pagina.paginator.count }} solicitudes{% if filtros.q or filtros.estatus or filtros.anio %} con los filtros aplicados{% endif %}.</p>
     </div>
     <div class="vac-acciones">
+<a class="vac-btn" href="?{{ parametros }}{% if parametros %}&amp;{% endif %}excel=1"><span class="material-symbols-outlined">download</span>Excel</a>
         <a class="vac-btn" href="{% url 'vacaciones:personal' %}"><span class="material-symbols-outlined">account_balance_wallet</span>Saldos</a>
         <a class="vac-btn vac-btn-primario" href="{% url 'vacaciones:solicitar' %}"><span class="material-symbols-outlined">add</span>Capturar formato</a>
     </div>
@@ -28,7 +29,7 @@
     </form>
     {% if pagina.object_list %}
     <div class="vac-tabla-contenedor">
-        <table class="vac-tabla">
+        <table class="vac-tabla tarjetas">
             <thead><tr><th>Folio</th><th>Empleado</th><th>Periodo</th><th class="num">Días</th><th>Estatus</th><th>Motivo</th><th></th></tr></thead>
             <tbody>
                 {% for s in pagina.object_list %}

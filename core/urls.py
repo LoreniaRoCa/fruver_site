@@ -20,12 +20,17 @@ from django.views.generic import RedirectView
 from rh import views  # <-- ESTA ES LA LÍNEA MÁGICA QUE FALTABA
 from rh.admin import admin_site, procesar_evaluaciones_loading_view
 from rh import enlaces
+from core import app_web
 from rh.views import probar_correo_view, CustomAdminLoginView, dashboard_modulos_view
 urlpatterns = [
 
     path('', RedirectView.as_view(url='/admin/dashboard/', permanent=False)),
     path('redireccionar-login/', views.redireccionar_segun_rol, name='redireccionar_login'),
     path('probar-correo/', probar_correo_view, name='probar_correo'),
+
+    # Site Fruver instalable en el celular
+    path('manifest.webmanifest', app_web.manifiesto_view, name='manifiesto'),
+    path('app/', app_web.entrada_view, name='app'),
 
     path('reportes/', include('reportes.urls', namespace='reportes')),
     path('admin/rh/vacaciones/', include('vacaciones.urls', namespace='vacaciones')),

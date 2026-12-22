@@ -7,6 +7,11 @@
         <h1>Aprobaciones</h1>
         <p>Primero da el visto bueno el jefe inmediato y después Recursos Humanos autoriza.</p>
     </div>
+    {% if es_jefe or es_rh %}
+    <div class="vac-acciones">
+        <a class="vac-btn" href="?excel=1"><span class="material-symbols-outlined">download</span>Excel</a>
+    </div>
+    {% endif %}
 </div>
 
 {% if not es_jefe and not es_rh %}
@@ -17,24 +22,26 @@
     <h2>Esperan tu autorización <span class="vac-estatus pendiente_rh">{{ pendientes|length }}</span></h2>
     {% if pendientes %}
     <div class="vac-tabla-contenedor">
-        <table class="vac-tabla">
+        <table class="vac-tabla tarjetas">
             <thead><tr><th>Folio</th><th>Empleado</th><th>Periodo</th><th class="num">Días</th><th>Etapa</th><th>Motivo</th><th></th></tr></thead>
             <tbody>
             {% for s in pendientes %}
                 <tr>
-                    <td style="white-space:nowrap"><strong>{{ s.folio_texto }}</strong><div class="sub">{{ s.fecha_creacion|date:"d/m/Y" }}</div></td>
+                    <td class="corta" style="white-space:nowrap"><strong>{{ s.folio_texto }}</strong><div class="sub">{{ s.fecha_creacion|date:"d/m/Y" }}</div></td>
                     <td>{% if es_rh %}<a href="{% url 'vacaciones:empleado' s.empleado.pk %}">{{ s.empleado.nombre_largo }}</a>{% else %}{{ s.empleado.nombre_largo }}{% endif %}
                         <div class="sub">#{{ s.empleado.id_empleado }}{% if s.empleado.id_puesto %} · {{ s.empleado.id_puesto }}{% endif %}</div></td>
                     <td style="white-space:nowrap">{{ s.fecha_inicio|date:"d/m/Y" }} – {{ s.fecha_fin|date:"d/m/Y" }}
-                        {% if s.extraordinaria %}<span class="vac-marca">Extraordinaria</span>{% endif %}</td>
-                    <td class="num">{{ s.dias_habiles|dias }}</td>
-                    <td><span class="vac-estatus {{ s.estatus }}">{{ s.get_estatus_display }}</span>
+                        {% if s.extraordinaria %}<span class="vac-marca">Extraordinaria</span>{% endif %}
+                        {% if s.autoriza_jefe %}<span class="vac-marca" title="La capturó Recursos Humanos: con la autorización del jefe queda aprobada">Capturada por RH</span>{% endif %}
+                        {% if s.anticipados %}<span class="vac-marca anticipa" title="Excede los días disponibles de la persona">Anticipa {{ s.anticipados|dias }} día{{ s.anticipados|pluralize }}</span>{% endif %}</td>
+                    <td class="num corta" data-etiqueta="Días">{{ s.dias_habiles|dias }}</td>
+                    <td class="corta"><span class="vac-estatus {{ s.estatus }}">{{ s.get_estatus_display }}</span>
                         {% if s.nota_jefe %}<div class="sub">Jefe: {{ s.nota_jefe }}</div>{% endif %}</td>
-                    <td class="sub">{{ s.motivo|default:"—" }}</td>
-                    <td style="white-space:nowrap;text-align:right">
+                    <td class="sub{% if not s.motivo %} sin-dato{% endif %}">{{ s.motivo|default:"—" }}</td>
+                    <td class="acciones" style="white-space:nowrap;text-align:right">
                         <button type="button" class="vac-btn vac-btn-chico vac-btn-primario" data-accion="aprobar" data-folio="{{ s.folio_texto }}"
-                                data-nombre="{{ s.empleado.nombre_largo }} · {{ s.dias_habiles|dias }} día{{ s.dias_habiles|pluralize }}" data-url="{% url 'vacaciones:accion' s.pk %}">
-                            {% if s.estatus == 'pendiente_jefe' %}Dar visto bueno{% else %}Autorizar{% endif %}</button>
+                                data-nombre="{{ s.empleado.nombre_largo }} · {{ s.dias_habiles|dias }} día{{ s.dias_habiles|pluralize }}{% if s.anticipados %} (incluye {{ s.anticipados|dias }} anticipado{{ s.anticipados|pluralize }}){% endif %}" data-url="{% url 'vacaciones:accion' s.pk %}">
+                            {% if s.estatus == 'pendiente_jefe' and not s.autoriza_jefe %}Dar visto bueno{% else %}Autorizar{% endif %}</button>
                         <button type="button" class="vac-btn vac-btn-chico vac-btn-peligro" data-accion="rechazar" data-folio="{{ s.folio_texto }}"
                                 data-nombre="{{ s.empleado.nombre_largo }}" data-url="{% url 'vacaciones:accion' s.pk %}">Rechazar</button>
                     </td>
@@ -52,16 +59,16 @@
 <div class="vac-panel">
     <h2>En espera del jefe inmediato <span class="vac-estatus pendiente_jefe">{{ en_espera_jefe|length }}</span></h2>
     <div class="vac-tabla-contenedor">
-        <table class="vac-tabla">
+        <table class="vac-tabla tarjetas">
             <thead><tr><th>Folio</th><th>Empleado</th><th>Jefe inmediato</th><th>Periodo</th><th class="num">Días</th></tr></thead>
             <tbody>
             {% for s in en_espera_jefe %}
                 <tr>
-                    <td><strong>{{ s.folio_texto }}</strong></td>
+                    <td class="corta"><strong>{{ s.folio_texto }}</strong></td>
                     <td><a href="{% url 'vacaciones:empleado' s.empleado.pk %}">{{ s.empleado.nombre_largo }}</a></td>
-                    <td>{{ s.jefe.nombre_largo|default:"—" }}</td>
-                    <td style="white-space:nowrap">{{ s.fecha_inicio|date:"d/m/Y" }} – {{ s.fecha_fin|date:"d/m/Y" }}</td>
-                    <td class="num">{{ s.dias_habiles|dias }}</td>
+                    <td data-etiqueta="Jefe">{{ s.jefe.nombre_largo|default:"—" }}</td>
+                    <td class="corta" style="white-space:nowrap">{{ s.fecha_inicio|date:"d/m/Y" }} – {{ s.fecha_fin|date:"d/m/Y" }}</td>
+                    <td class="num corta" data-etiqueta="Días">{{ s.dias_habiles|dias }}</td>
                 </tr>
             {% endfor %}
             </tbody>
@@ -74,7 +81,7 @@
     <h2>Resueltas recientemente</h2>
     {% if resueltas %}
     <div class="vac-tabla-contenedor">
-        <table class="vac-tabla">
+        <table class="vac-tabla tarjetas">
             <thead><tr><th>Folio</th><th>Empleado</th><th>Periodo</th><th class="num">Días</th><th>Estatus</th><th>Motivo</th><th></th></tr></thead>
             <tbody>
                 {% for s in resueltas %}

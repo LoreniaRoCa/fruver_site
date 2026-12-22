@@ -12,6 +12,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Cargar el archivo .env ubicado junto a manage.py
 load_dotenv(os.path.join(BASE_DIR, '.env'), override=True)
+
+# Modo prueba (MODO_PRUEBA=1 en el .env): base local, correos redirigidos y franja roja. Ver core/modo_prueba.py
+from core import modo_prueba
+MODO_PRUEBA = modo_prueba.activo()
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -52,6 +56,8 @@ EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD')
 DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
 EMAIL_TIMEOUT = 10
+if MODO_PRUEBA:
+    EMAIL_BACKEND = 'core.prueba_web.CorreoPruebaBackend'
 
 INSTALLED_APPS = [
     'unfold',  # Primero la estructura base de Unfold
@@ -87,6 +93,8 @@ MIDDLEWARE = [
     #'rh.middleware.RestringirAccesoAdminMiddleware',
     'rh.middleware.ForzarCambioPasswordMiddleware',
 ]
+if MODO_PRUEBA:
+    MIDDLEWARE.append('core.prueba_web.FranjaModoPruebaMiddleware')
 
 ROOT_URLCONF = 'core.urls'
 
@@ -114,16 +122,16 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'core.wsgi.application'
 
-db_port = os.environ.get('DB_PORT')
+_db = modo_prueba.conexion()  # Supabase, o la copia local si MODO_PRUEBA
 
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.environ.get('DB_NAME'),
-        'USER': os.environ.get('DB_USER'),
-        'PASSWORD': os.environ.get('DB_PASSWORD'),
-        'HOST': os.environ.get('DB_HOST'),
-        'PORT': int(db_port) if db_port and db_port.isdigit() else 6543,
+        'NAME': _db['dbname'],
+        'USER': _db['user'],
+        'PASSWORD': _db['password'],
+        'HOST': _db['host'],
+        'PORT': _db['port'],
         'OPTIONS': {
             'options': '-c search_path=public'
         },

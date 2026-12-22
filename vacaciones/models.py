@@ -1,5 +1,6 @@
 from django.contrib.auth.models import User
 from django.db import models
+from django.utils import timezone
 
 from rh.models import Empleado, Empresa
 
@@ -112,6 +113,8 @@ class SolicitudVacaciones(models.Model):
     # Ya descontada en el saldo al corte (histórico importado): no vuelve a restarse
     liquidada = models.BooleanField(default=False)
     capturada_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    # Capturada por Recursos Humanos: con la autorización del jefe inmediato queda aprobada (no vuelve a RH)
+    autoriza_jefe = models.BooleanField(default=False)
     fecha_creacion = models.DateTimeField()
 
     class Meta:
@@ -131,3 +134,53 @@ class SolicitudVacaciones(models.Model):
     @property
     def esta_pendiente(self):
         return self.estatus in (self.PENDIENTE_JEFE, self.PENDIENTE_RH)
+
+    @property
+    def cancelable_por_rh(self):
+        """RH puede cancelar vacaciones ya autorizadas mientras todavía no empiezan."""
+        return self.estatus == self.APROBADA and not self.liquidada and self.fecha_inicio > timezone.localdate()
+
+
+# ---------------------------------------------------------------------------
+# Copia de CONTPAQi Nóminas (la sube el proceso 7 de sincronizar_sqlserver.py; el portal solo la lee)
+# ---------------------------------------------------------------------------
+class NominaPeriodo(models.Model):
+    """Periodos de pago de nómina (nom10002)."""
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, db_column='empresa')
+    id_periodo = models.IntegerField()
+    tipo = models.CharField(max_length=60)
+    numero = models.IntegerField()
+    ejercicio = models.IntegerField()
+    fecha_inicio = models.DateField()
+    fecha_fin = models.DateField()
+    afectado = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'vac_nomina_periodo'
+        verbose_name = "Periodo de nómina"
+        verbose_name_plural = "Periodos de nómina"
+        unique_together = ('empresa', 'id_periodo')
+        ordering = ['-fecha_inicio']
+
+    def __str__(self):
+        return f"{self.tipo} {self.numero}/{self.ejercicio}: {self.fecha_inicio:%d/%m/%Y} al {self.fecha_fin:%d/%m/%Y}"
+
+
+class NominaVacacion(models.Model):
+    """Vacaciones capturadas en nómina (nom10014, control de vacaciones)."""
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, db_column='empresa')
+    id_control = models.IntegerField()
+    id_empleado = models.IntegerField(help_text="Número de empleado de nómina (el mismo que id_empleado del portal)")
+    ejercicio = models.IntegerField()
+    dias = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    dias_prima = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    fecha_inicio = models.DateField()
+    fecha_fin = models.DateField()
+    fecha_pago = models.DateField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'vac_nomina_vacacion'
+        verbose_name = "Vacaciones en nómina"
+        verbose_name_plural = "Vacaciones en nómina"
+        unique_together = ('empresa', 'id_control')
+        indexes = [models.Index(fields=['empresa', 'id_empleado', 'fecha_inicio'])]

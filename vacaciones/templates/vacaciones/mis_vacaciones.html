@@ -17,6 +17,7 @@
         </p>
     </div>
     <div class="vac-acciones">
+        <a class="vac-btn" href="?excel=1"><span class="material-symbols-outlined">download</span>Excel</a>
         {% if not es_propio %}<a class="vac-btn" href="{% url 'vacaciones:personal' %}"><span class="material-symbols-outlined">arrow_back</span>Saldos del personal</a>{% endif %}
         {% if es_propio or es_rh %}
         <a class="vac-btn vac-btn-primario" href="{% url 'vacaciones:solicitar' %}{% if not es_propio %}?empleado={{ empleado.pk }}{% endif %}">
@@ -75,7 +76,7 @@
     <h2>Solicitudes <span style="text-transform:none;letter-spacing:0;font-weight:500">{{ pagina.paginator.count }} en total</span></h2>
     {% if pagina.object_list %}
     <div class="vac-tabla-contenedor">
-        <table class="vac-tabla">
+        <table class="vac-tabla tarjetas">
             <thead><tr><th>Folio</th><th>Periodo</th><th class="num">Días</th><th>Estatus</th><th>Motivo</th><th></th></tr></thead>
             <tbody>
                 {% for s in pagina.object_list %}

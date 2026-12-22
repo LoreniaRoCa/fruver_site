@@ -6,6 +6,7 @@ Reglas de vacaciones (portadas de lft.ts, dates.ts y vacations.ts del sistema en
 - El saldo es: días al corte + aniversarios cumplidos después del corte − solicitudes
   pendientes o aprobadas que no estén liquidadas.
 - Las solicitudes consumen del periodo más antiguo al más reciente.
+- Se permite pedir más días de los disponibles (días anticipados): el jefe y RH lo ven y deciden.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -175,6 +176,19 @@ def cargo_de_solicitud(solicitud):
     return repartir_en_periodos(periodos_derecho(solicitud.empleado), consumos).get(solicitud.pk, [])
 
 
+def anticipados_de_solicitud(solicitud):
+    """Días de la solicitud que no alcanza a cubrir el saldo (se toman por anticipado)."""
+    if solicitud.liquidada:
+        return Decimal(0)
+    cubiertos = sum((d for _, d in cargo_de_solicitud(solicitud)), Decimal(0))
+    return max(Decimal(solicitud.dias_habiles) - cubiertos, Decimal(0))
+
+
+def dias_anticipados(empleado, dias):
+    """Para una solicitud nueva: cuántos de sus días exceden lo disponible."""
+    return max(Decimal(dias) - max(dias_disponibles(empleado), Decimal(0)), Decimal(0))
+
+
 def vista_previa_cargo(empleado, dias):
     consumos = [(s.pk, s.dias_habiles) for s in solicitudes_que_consumen(empleado).order_by('fecha_creacion', 'pk')]
     consumos.append(('nueva', dias))
@@ -197,10 +211,7 @@ def validar_solicitud(empleado, inicio, fin, calendario=None, hoy=None):
     if dias < 1:
         raise ValueError("El periodo no incluye días hábiles (lunes a sábado, menos inhábiles y domingo).")
 
-    disponibles = dias_disponibles(empleado)
-    if dias > disponibles:
-        plural = "" if disponibles == 1 else "s"
-        raise ValueError(f"Solo hay {formatear_dias(disponibles)} día{plural} disponible{plural}.")
+    # Exceder los días disponibles sí se permite (días anticipados); se avisa a quien autoriza
 
     encimada = SolicitudVacaciones.objects.filter(
         empleado=empleado, estatus__in=SolicitudVacaciones.ESTATUS_CONSUMEN,

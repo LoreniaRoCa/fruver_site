@@ -28,9 +28,14 @@
                     {% endfor %}
                 </select>
                 <span class="sub" id="aviso-captura" style="color:var(--vac-suave);font-size:12px">
-                    Si eliges a otra persona, el formato queda autorizado por RH al guardarlo.</span>
+                    Al capturarla Recursos Humanos, la autoriza el jefe inmediato de la persona y con eso queda aprobada.</span>
             </div>
             {% endif %}
+            {# Celular: el resumen de la derecha queda hasta abajo, así que el saldo y el cálculo se muestran junto a las fechas #}
+            <div class="solo-movil vac-saldo-movil">
+                <span>Días disponibles</span>
+                <strong id="r-disponibles-movil">{% if saldo %}{{ saldo.disponibles|dias }}{% else %}—{% endif %}</strong>
+            </div>
             <div class="vac-rejilla">
                 <div class="vac-campo">
                     <label for="fecha_inicio">Fecha de inicio</label>
@@ -41,6 +46,7 @@
                     <input type="date" name="fecha_fin" id="fecha_fin" value="{{ datos.fecha_fin }}" required>
                 </div>
             </div>
+            <div id="resumen-movil" class="solo-movil" style="flex-direction:column;gap:8px"></div>
             <div class="vac-campo">
                 <label for="motivo">Motivo / observaciones (opcional)</label>
                 <textarea name="motivo" id="motivo" maxlength="500">{{ datos.motivo }}</textarea>
@@ -52,7 +58,7 @@
         </div>
     </form>
 
-    <div class="vac-panel" style="align-self:start">
+    <div class="vac-panel solo-escritorio" style="align-self:start">
         <h2>Resumen</h2>
         <div class="cuerpo" id="resumen" style="display:flex;flex-direction:column;gap:12px">
             <div class="vac-tarjeta destacada" style="padding:12px">
@@ -64,13 +70,27 @@
                 <div><span class="sub" style="color:var(--vac-suave)">Quedarían:</span> <strong id="r-quedan"></strong></div>
                 <div><span class="sub" style="color:var(--vac-suave)">Se descuenta de:</span> <strong id="r-cargo"></strong></div>
                 <div><span class="sub" style="color:var(--vac-suave)">Se presenta a trabajar:</span> <strong id="r-regreso"></strong></div>
+                <div id="r-anticipa" class="vac-mensaje warning" style="display:none;margin:0"></div>
                 <div id="r-extra" class="vac-mensaje warning" style="display:none;margin:0">Caso extraordinario: se solicita con menos anticipación de la indicada en la política.</div>
             </div>
             <div id="r-error" class="vac-mensaje error" style="display:none;margin:0"></div>
         </div>
     </div>
 </div>
-<style>@media (max-width: 900px) { .vac-solicitar { grid-template-columns: minmax(0,1fr) !important; } }</style>
+<style>
+    .solo-movil { display: none !important; }
+    .vac-saldo-movil { align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px;
+                       border: 1px solid var(--vac-verde); background: var(--vac-verde-claro); color: var(--vac-verde); font-weight: 700; }
+    .vac-saldo-movil span { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+    .vac-saldo-movil strong { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    @media (max-width: 900px) {
+        .vac-solicitar { grid-template-columns: minmax(0,1fr) !important; }
+        .solo-movil { display: flex !important; }
+        .solo-escritorio { display: none !important; }
+        /* Sin cálculo ni error todavía: no deja hueco entre las fechas y el motivo */
+        #resumen-movil:not(:has(#r-detalle[style*="flex"], #r-error:not([style*="none"])))  { display: none !important; }
+    }
+</style>
 
 <script>
 (function () {
@@ -83,23 +103,40 @@
         var p = iso.split("-").map(Number), d = new Date(p[0], p[1] - 1, p[2]);
         return dias[d.getDay()] + " " + d.getDate() + " de " + meses[d.getMonth()] + " " + d.getFullYear();
     }
+    // En celular el cálculo y los errores se pasan debajo de las fechas; en computadora regresan al resumen
+    var pantallaChica = window.matchMedia("(max-width: 900px)");
+    function acomodarResumen() {
+        var destino = pantallaChica.matches ? $("resumen-movil") : $("resumen");
+        destino.appendChild($("r-detalle"));
+        destino.appendChild($("r-error"));
+    }
+    pantallaChica.addEventListener("change", acomodarResumen);
+    acomodarResumen();
     var peticion = 0;
+    var finAutomatica = !$("fecha_fin").value;
+    // En cuanto la persona escribe en la fecha de término deja de seguir a la de inicio.
+    // Mientras teclea un dígito el campo queda vacío un momento; eso no debe reactivar la copia.
+    $("fecha_fin").addEventListener("input", function () { if (this.value) finAutomatica = false; });
     function calcular() {
+        // Mientras no se capture la fecha de término, sigue a la de inicio (también mientras se teclea el año).
+        // Va antes de armar la consulta para validar con la fecha ya copiada
+        if (finAutomatica && $("fecha_inicio").value) $("fecha_fin").value = $("fecha_inicio").value;
+        // Solo se toca el mínimo si cambió: reasignarlo hace que el navegador redibuje el campo
+        // y pierda los dígitos que la persona va tecleando (al escribir 23 quedaba 03)
+        if ($("fecha_fin").min !== $("fecha_inicio").value) $("fecha_fin").min = $("fecha_inicio").value;
         var params = new URLSearchParams({ inicio: $("fecha_inicio").value, fin: $("fecha_fin").value });
         var sel = $("empleado");
         if (sel) {
             params.set("empleado", sel.value);
             var otraPersona = sel.value && sel.value !== yoId;
-            $("btn-enviar-texto").textContent = otraPersona ? "Generar formato autorizado" : "Enviar solicitud";
+            $("btn-enviar-texto").textContent = otraPersona ? "Enviar al jefe para autorizar" : "Enviar solicitud";
         }
-        if ($("fecha_inicio").value && !$("fecha_fin").value) $("fecha_fin").value = $("fecha_inicio").value;
-        $("fecha_fin").min = $("fecha_inicio").value;
         var n = ++peticion;
         fetch(urlCalcular + "?" + params.toString(), { headers: { "X-Requested-With": "XMLHttpRequest" } })
             .then(function (r) { return r.json(); })
             .then(function (d) {
                 if (n !== peticion) return;
-                $("r-disponibles").textContent = d.disponibles !== undefined ? d.disponibles : "—";
+                $("r-disponibles").textContent = $("r-disponibles-movil").textContent = d.disponibles !== undefined ? d.disponibles : "—";
                 $("r-error").style.display = d.error ? "" : "none";
                 $("r-error").textContent = d.error || "";
                 $("btn-enviar").disabled = Boolean(d.error);
@@ -111,9 +148,17 @@
                 $("r-cargo").textContent = d.cargo.map(function (c) { return c.dias + " del periodo " + c.anio; }).join(", ") || "—";
                 $("r-regreso").textContent = fechaLarga(d.regreso);
                 $("r-extra").style.display = d.extraordinaria ? "" : "none";
+                var anticipa = d.anticipados && d.anticipados !== "0";
+                $("r-anticipa").style.display = anticipa ? "" : "none";
+                $("r-anticipa").textContent = anticipa ? "Excede los días disponibles: incluye " + d.anticipados + " día" + (d.anticipados === "1" ? "" : "s") +
+                    " anticipado" + (d.anticipados === "1" ? "" : "s") + ". Se puede enviar; el jefe y RH verán el aviso y decidirán si se autorizan." : "";
             });
     }
-    ["fecha_inicio", "fecha_fin", "empleado"].forEach(function (id) { if ($(id)) $(id).addEventListener("change", calcular); });
+    // Espera a que se termine de teclear la fecha para no validar a medio número
+    var espera;
+    function calcularEnPausa() { clearTimeout(espera); espera = setTimeout(calcular, 400); }
+    ["fecha_inicio", "fecha_fin"].forEach(function (id) { $(id).addEventListener("change", calcularEnPausa); });
+    if ($("empleado")) $("empleado").addEventListener("change", calcular);
     calcular();
 })();
 </script>

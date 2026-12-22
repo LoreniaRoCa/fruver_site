@@ -16,4 +16,6 @@ urlpatterns = [
     path('personal/', views.personal_view, name='personal'),
     path('personal/<int:empleado_pk>/', views.mis_vacaciones_view, name='empleado'),
     path('solicitudes/', views.solicitudes_view, name='solicitudes'),
+    path('periodo-pago/', views.periodo_pago_view, name='periodo_pago'),
+    path('comparativo-nomina/', views.comparativo_nomina_view, name='comparativo_nomina'),
 ]

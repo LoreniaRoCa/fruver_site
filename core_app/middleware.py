@@ -46,8 +46,10 @@ class NavegacionDinamicaMiddleware:
             agrupado = {}
             for op in opciones_qs:
                 # 1. Validar restricción de superusuario
+                #    (en MODO_PRUEBA las de Vacaciones, aún sin liberar, se muestran para probarlas con usuarios reales)
                 if op.solo_superusuario and not request.user.is_superuser:
-                    continue
+                    if not (settings.MODO_PRUEBA and '/vacaciones/' in (op.link or '')):
+                        continue
 
                 # 2. Validar restricción por Permiso de Django
                 if op.permiso_requerido and not request.user.is_superuser:
